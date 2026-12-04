@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tacómetro de centrífuga</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b0d0f">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: instrumento de laboratorio, sobrio y legible a distancia
+   IDEA: el panel de un tacómetro industrial
+   PICTURE: lectura gigante de RPM + curva de velocidad de la grabación
+   COLOUR and TYPE: panel acero, negro, blanco, rojo de alarma; Inter Tight + Inter
+   LAYOUT: una columna en celular: lectura, botón grabar, datos, gráfica, ajustes */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#eef1f3,#1f2327);--ink:light-dark(#0b0d0f,#f2f4f5);--mute:light-dark(#4a535b,#9aa4ad);--line:light-dark(#b7c0c7,#30363c);--red:#e8251a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big,.v{font-family:"Inter Tight",Inter,sans-serif}
+h1{font-size:30px;line-height:1.05;margin:0}
+main{padding:20px max(5vw,16px) 40px;max-width:1000px;margin:auto;display:grid;gap:14px}
+.top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px}
+.read{background:#0b0d0f;color:#f2f4f5;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:14px;justify-content:space-between;min-height:280px}
+.read.alarm{background:var(--red)}
+.big{font-size:clamp(64px,18vw,140px);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.unit,.st{color:#b9c1c8;font-size:15px}.read.alarm .unit,.read.alarm .st{color:#fff}
+.rec{display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;border-radius:12px;background:var(--red);color:#fff;font:600 18px "Inter Tight",Inter,sans-serif;cursor:pointer}
+.live{min-height:56px;border-radius:12px;border:2px solid #f2f4f5;background:transparent;color:#f2f4f5;font:600 18px "Inter Tight",Inter,sans-serif;cursor:pointer}
+.live.on{background:#f2f4f5;color:#0b0d0f}
+.live:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.rec input{position:absolute;width:1px;height:1px;opacity:0}
+.rec:focus-within{outline:3px solid #fff;outline-offset:2px}
+.dot{width:16px;height:16px;border-radius:50%;background:#fff}
+.strips{display:grid;gap:8px;align-content:start}
+.strip{background:var(--panel);border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.strip span{color:var(--mute);font-size:14px}.v{font-size:24px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card{background:var(--panel);border-radius:14px;padding:16px}
+h2{font-size:20px;margin:0 0 10px}
+.fig{position:relative;min-height:220px}.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{font-size:14px;color:var(--mute)}
+input[type=number]{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;width:100%}
+input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+ol{margin:0;padding-left:20px}li{margin:4px 0}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+@media(max-width:700px){.top{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Tacómetro de centrífuga</h1>
+  <div class="top">
+    <div class="read" id="read">
+      <div class="st" id="st">Toca «Medir en vivo» y acerca el celular a la centrífuga</div>
+      <div><div class="big" id="rpm">0</div><div class="unit" id="unit">RPM promedio</div></div>
+      <button class="live" id="bLive">Medir en vivo con el micrófono</button>
+      <label class="rec"><span class="dot"></span><span id="recTxt">O analizar una grabación</span>
+        <input id="file" type="file" accept="audio/*,video/*" capture></label>
+    </div>
+    <div class="strips">
+      <div class="strip"><span>RPM máxima</span><b class="v" id="vMax">0</b></div>
+      <div class="strip"><span>RPM mínima</span><b class="v" id="vMin">0</b></div>
+      <div class="strip"><span>Vueltas en la grabación</span><b class="v" id="vRev">0</b></div>
+      <div class="strip"><span>Fuerza centrífuga (RCF)</span><b class="v" id="vRcf">0 ×g</b></div>
+      <div class="strip"><span>Duración analizada</span><b class="v" id="vDur">0 s</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Velocidad en el tiempo</h2>
+    <div class="fig"><canvas id="cv"></canvas></div>
+  </div>
+
+  <div class="card">
+    <h2>Ajustes</h2>
+    <div class="row">
+      <label>RPM mínima esperada<input id="iMin" type="number" step="100" min="60" value="500"></label>
+      <label>RPM máxima esperada<input id="iMax" type="number" step="100" min="120" value="15000"></label>
+      <label>Pulsos de sonido por vuelta<input id="iOrd" type="number" step="1" min="1" value="1"></label>
+      <label>Radio del rotor (cm)<input id="iRad" type="number" step="0.1" min="0" value="10"></label>
+      <label>Alarma sobre (RPM, 0 = no)<input id="iAl" type="number" step="100" min="0" value="0"></label>
+    </div>
+    <p class="note">Al cambiar un ajuste, la última grabación se vuelve a analizar.</p>
+  </div>
+
+  <div class="card">
+    <h2>Cómo medir</h2>
+    <ol>
+      <li>Con la centrífuga a velocidad estable, toca «Medir en vivo» y deja el celular quieto cerca de la carcasa. También puedes tocar «O analizar una grabación» y grabar 10 a 30 segundos con el celular cerca de la carcasa (sin tocar partes móviles). También sirve un video.</li>
+      <li>Pon en «RPM mínima/máxima esperada» un rango cercano a la velocidad real; así se evita confundir el giro con otros ruidos.</li>
+      <li>Calibra una vez: si conoces la velocidad (por ejemplo, la que marca el equipo) y la app da el doble o el triple, pon 2 o 3 en «Pulsos de sonido por vuelta».</li>
+    </ol>
+    <p class="note">El sonido da una estimación, no una medida certificada. Para precisión de laboratorio usa el sensor Hall con Arduino.</p>
+  </div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('es-CO');
+let audio=null,series=[];
+const ids=['iMin','iMax','iOrd','iRad','iAl'];
+try{const s=JSON.parse(localStorage.getItem('tacoM')||'null');if(s)ids.forEach(i=>{if(s[i]!=null)$(i).value=s[i]})}catch(e){}
+ids.forEach(i=>$(i).addEventListener('change',()=>{try{localStorage.setItem('tacoM',JSON.stringify(Object.fromEntries(ids.map(k=>[k,$(k).value]))))}catch(e){};if(audio)analyze()}));
+
+function fft(re,im){const n=re.length;
+  for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);
+    for(let i=0;i<n;i+=len){let cr=1,ci=0;
+      for(let k=0;k<len/2;k++){const p=i+k,q=p+len/2,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;
+        re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;stopLive();
+  $('st').textContent='Leyendo '+f.name+'…';
+  try{
+    const buf=await f.arrayBuffer();
+    const oc=new OfflineAudioContext(1,1,44100);
+    const ab=await oc.decodeAudioData(buf);
+    const ch=ab.getChannelData(0),x=new Float32Array(ch.length);x.set(ch);
+    for(let c=1;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=d[i]}
+    audio={x,sr:ab.sampleRate};analyze();
+  }catch(err){$('st').textContent='No pude leer ese archivo. Prueba con otra grabación (mp3, m4a, wav o video).'}
+  e.target.value='';
+});
+
+function analyze(){
+  const {x,sr}=audio,N=sr>32000?32768:16384,hop=N/2,bw=sr/N;
+  const ord=Math.max(1,parseInt($('iOrd').value)||1);
+  const fMin=(parseFloat($('iMin').value)||60)/60*ord,fMax=(parseFloat($('iMax').value)||15000)/60*ord;
+  const k0=Math.max(2,Math.floor(fMin/bw)),k1=Math.min(N/6-2,Math.ceil(fMax/bw));
+  const win=new Float32Array(N).map((_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
+  const re=new Float64Array(N),im=new Float64Array(N),db=new Float64Array(N/2);
+  series=[];
+  if(x.length<N){$('st').textContent='La grabación es muy corta: graba al menos 3 segundos.';return}
+  for(let s=0;s+N<=x.length;s+=hop){
+    for(let i=0;i<N;i++){re[i]=x[s+i]*win[i];im[i]=0}
+    fft(re,im);
+    for(let k=0;k<N/2;k++)db[k]=10*Math.log10(re[k]*re[k]+im[k]*im[k]+1e-20);
+    let best=-1e9,bk=-1;
+    for(let k=k0;k<=k1;k++){const v=db[k]+0.5*db[2*k]+0.3*db[3*k];if(v>best){best=v;bk=k}}
+    const band=Array.from(db.subarray(k0,k1+1)).sort((a,b)=>a-b),med=band[band.length>>1];
+    const t=(s+N/2)/sr;
+    if(bk<0||db[bk]-med<12){series.push({t,rpm:null});continue}
+    const a=db[bk-1],b=db[bk],c=db[bk+1],den=a-2*b+c,d=den?0.5*(a-c)/den:0;
+    series.push({t,rpm:(bk+d)*bw/ord*60});
+  }
+  const ok=series.filter(p=>p.rpm!==null).map(p=>p.rpm);
+  const dur=x.length/sr;$('vDur').textContent=dur.toFixed(1)+' s';
+  if(!ok.length){$('st').textContent='No encontré un tono claro de giro. Acerca el celular o ajusta el rango esperado.';show(0,0,0);draw();return}
+  // mediana para descartar lecturas sueltas
+  const srt=[...ok].sort((a,b)=>a-b),medR=srt[srt.length>>1];
+  const good=ok.filter(r=>Math.abs(r-medR)/medR<0.15),avg=good.reduce((a,b)=>a+b,0)/good.length;
+  $('st').textContent=`Análisis listo: ${good.length} de ${series.length} tramos con tono claro`;
+  show(avg,Math.max(...good),Math.min(...good),avg/60*dur);
+  draw();
+}
+function show(avg,mx,mn,rev=0){
+  $('rpm').textContent=fmt(avg);$('vMax').textContent=fmt(mx);$('vMin').textContent=fmt(mn);$('vRev').textContent=fmt(rev);
+  const rad=parseFloat($('iRad').value)||0;$('vRcf').textContent=fmt(1.118e-5*rad*avg*avg)+' ×g';
+  const al=parseFloat($('iAl').value)||0;$('read').classList.toggle('alarm',al>0&&mx>al);
+  $('unit').textContent=al>0&&mx>al?'RPM promedio: supera la alarma':'RPM promedio';
+}
+
+let live=null;
+function peak(db,bw,k0,k1){let best=-1e9,bk=-1;
+  for(let k=k0;k<=k1;k++){const v=db[k]+0.5*db[2*k]+0.3*db[3*k];if(v>best){best=v;bk=k}}
+  const band=Array.from(db.subarray(k0,k1+1)).sort((a,b)=>a-b),med=band[band.length>>1];
+  if(bk<1||db[bk]-med<12||db[bk]<-100)return null;
+  const a=db[bk-1],b=db[bk],c=db[bk+1],den=a-2*b+c;return bk+(den?0.5*(a-c)/den:0)}
+async function startLive(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('st').textContent='Aquí no hay acceso al micrófono. Abre la app instalada o usa «O analizar una grabación».';return}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){$('st').textContent='Micrófono no permitido. Actívalo en los permisos del navegador o usa «O analizar una grabación».';return}
+  const ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+  const an=ac.createAnalyser();an.fftSize=32768;an.smoothingTimeConstant=0;ac.createMediaStreamSource(stream).connect(an);
+  const db=new Float32Array(an.frequencyBinCount),t0=performance.now();let mx=0,mn=Infinity,rev=0,lastT=0,sm=0;
+  series=[];audio=null;
+  live={stream,ac,timer:setInterval(()=>{
+    an.getFloatFrequencyData(db);
+    const bw=ac.sampleRate/an.fftSize,ord=Math.max(1,parseInt($('iOrd').value)||1);
+    const k0=Math.max(2,Math.floor((parseFloat($('iMin').value)||60)/60*ord/bw)),k1=Math.min(Math.floor(db.length/3)-2,Math.ceil((parseFloat($('iMax').value)||15000)/60*ord/bw));
+    const k=peak(db,bw,k0,k1),t=(performance.now()-t0)/1000;
+    $('vDur').textContent=t.toFixed(0)+' s';
+    if(k===null){series.push({t,rpm:null});$('st').textContent='Buscando el tono del giro… acerca el celular';sm=0;lastT=t;draw();return}
+    const rpm=k*bw/ord*60;sm=sm?sm+0.35*(rpm-sm):rpm;
+    if(lastT)rev+=sm/60*(t-lastT);lastT=t;
+    series.push({t,rpm:sm});if(series.length>3000)series.shift();
+    mx=Math.max(mx,sm);mn=Math.min(mn,sm);
+    $('st').textContent='Midiendo en vivo';show(sm,mx,mn,rev);$('unit').textContent=$('read').classList.contains('alarm')?'RPM ahora: supera la alarma':'RPM ahora';draw();
+  },300)};
+  $('bLive').textContent='Detener medición';$('bLive').classList.add('on');
+}
+function stopLive(){if(!live)return;clearInterval(live.timer);live.stream.getTracks().forEach(t=>t.stop());live.ac.close();live=null;
+  $('bLive').textContent='Medir en vivo con el micrófono';$('bLive').classList.remove('on');$('st').textContent='Medición detenida';}
+$('bLive').addEventListener('click',()=>live?stopLive():startLive());
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+const cv=$('cv'),css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function draw(){
+  const r=cv.getBoundingClientRect(),dp=devicePixelRatio||1;cv.width=r.width*dp;cv.height=r.height*dp;
+  const g=cv.getContext('2d');g.setTransform(dp,0,0,dp,0,0);const W=r.width,H=r.height,L=W<520?46:64,B=24;
+  const pts=series.filter(p=>p.rpm!==null),T=series.length?series[series.length-1].t+0.5:10;
+  const top=Math.max(1000,...pts.map(p=>p.rpm))*1.15;
+  g.font='13px Inter,sans-serif';g.fillStyle=css('--mute');g.strokeStyle=css('--line');g.lineWidth=1;
+  const n=W<520?2:4;
+  for(let i=0;i<=n;i++){const y=H-B-(H-B-8)*i/n;g.beginPath();g.moveTo(L,y);g.lineTo(W,y);g.stroke();g.fillText(fmt(top*i/n),2,y+4)}
+  g.fillText('0 s',L,H-6);g.textAlign='right';g.fillText(T.toFixed(0)+' s',W-2,H-6);g.textAlign='left';
+  const al=parseFloat($('iAl').value)||0;
+  if(al>0&&al<top){const y=H-B-(H-B-8)*al/top;g.strokeStyle='#e8251a';g.setLineDash([6,4]);g.beginPath();g.moveTo(L,y);g.lineTo(W,y);g.stroke();g.setLineDash([])}
+  if(!pts.length){g.fillText('Aquí verás la curva de RPM de tu grabación',L+8,(H-B)/2);return}
+  g.strokeStyle=css('--ink');g.fillStyle=css('--ink');g.lineWidth=2.5;g.beginPath();let pen=false;
+  for(const p of series){if(p.rpm===null){pen=false;continue}const X=L+(W-L)*p.t/T,Y=H-B-(H-B-8)*p.rpm/top;pen?g.lineTo(X,Y):g.moveTo(X,Y);pen=true}
+  g.stroke();for(const p of pts){g.beginPath();g.arc(L+(W-L)*p.t/T,H-B-(H-B-8)*p.rpm/top,2.5,0,7);g.fill()}
+}
+const ro=new ResizeObserver(draw);ro.observe(cv);
+}
+</script>
+</body>
+</html>
